@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  REFERENCE ONLY — this file is not installed directly.
+  setup.sh generates the actual plist with the correct paths for the current user
+  and writes it to ~/Library/LaunchAgents/com.user.5hrenergy.plist.
+  StartInterval below shows the default (5h = 18000s); the installed plist
+  uses INTERVAL_HOURS * 3600 from ../config.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.user.5hrenergy</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>$HOME/Library/Application Support/5hr-energy/5hr_energy.sh</string>
+    </array>
+    <!-- launchd runs the job as soon as the machine is awake if the interval
+         elapsed while sleeping. Default below is 5h; setup.sh substitutes the
+         value from ../config (INTERVAL_HOURS * 3600). -->
+    <key>StartInterval</key>
+    <integer>18000</integer>
+    <key>WorkingDirectory</key>
+    <string>/tmp</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>$HOME/Library/Logs/5hr_energy_out.log</string>
+    <key>StandardErrorPath</key>
+    <string>$HOME/Library/Logs/5hr_energy_err.log</string>
+</dict>
+</plist>

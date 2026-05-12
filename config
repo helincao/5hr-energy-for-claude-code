@@ -1,0 +1,5 @@
+# 5hr Energy for Claude Code — shared config.
+# Change INTERVAL_HOURS to control how often `claude -p "say hi"` runs.
+# Used by both macOS (macos/) and Windows (windows/) setup scripts.
+# Must be a positive integer (hours). Re-run setup after editing.
+INTERVAL_HOURS=5
