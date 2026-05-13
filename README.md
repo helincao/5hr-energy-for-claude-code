@@ -24,6 +24,8 @@ A scheduled task (launchd on macOS, Task Scheduler on Windows) runs Claude Code 
 
 A Monte Carlo simulation ([monte-carlo/simulate.py](monte-carlo/simulate.py)) over 50,000 simulated days models a heavy user with realistic behavior — wake time ~7:30am, a 0–60 min lag before the first prompt, burn budget ~2hr per window, and per-window engagement that varies (mean 3hr, std 1hr, capturing meetings, lunch, low-CC days). The keep-alive's first ping of the day lands at a random time:
 
+![Simulation result](monte-carlo/simulation_result.png)
+
 | Scenario | Productive hrs/day (mean) | p10 | p90 |
 |---|---|---|---|
 | Without 5hr Energy | 5.89 | 4.67 | 7.13 |
