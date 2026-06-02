@@ -38,6 +38,7 @@ chmod +x "$INSTALLED_SCRIPT"
 echo "[1/4] Installed script and config to $INSTALL_DIR."
 
 # 2. Generate and load the launchd plist pointing to the installed script location.
+# Use StartCalendarInterval so the job runs at fixed times each day.
 cat > "$PLIST_DST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -50,8 +51,33 @@ cat > "$PLIST_DST" <<PLIST
         <string>/bin/bash</string>
         <string>$INSTALLED_SCRIPT</string>
     </array>
-    <key>StartInterval</key>
-    <integer>$INTERVAL_SECONDS</integer>
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict>
+            <key>Hour</key>
+            <integer>4</integer>
+            <key>Minute</key>
+            <integer>0</integer>
+        </dict>
+        <dict>
+            <key>Hour</key>
+            <integer>9</integer>
+            <key>Minute</key>
+            <integer>0</integer>
+        </dict>
+        <dict>
+            <key>Hour</key>
+            <integer>16</integer>
+            <key>Minute</key>
+            <integer>0</integer>
+        </dict>
+        <dict>
+            <key>Hour</key>
+            <integer>21</integer>
+            <key>Minute</key>
+            <integer>0</integer>
+        </dict>
+    </array>
     <key>WorkingDirectory</key>
     <string>/tmp</string>
     <key>RunAtLoad</key>
@@ -66,7 +92,7 @@ PLIST
 # Unload first (ignore error if not loaded)
 launchctl unload "$PLIST_DST" 2>/dev/null || true
 launchctl load -w "$PLIST_DST"
-echo "[2/4] LaunchAgent installed and loaded (StartInterval=${INTERVAL_SECONDS}s)."
+echo "[2/4] LaunchAgent installed and loaded (StartCalendarInterval=4:00,9:00,16:00,21:00)."
 
 # 3. Grant passwordless sudo for pmset (required for sleep-wake scheduling)
 echo "[3/4] Adding sudoers entry so pmset can run without a password..."
@@ -75,8 +101,22 @@ echo "$WHOAMI ALL=(ALL) NOPASSWD: /usr/bin/pmset schedule wake *" \
 sudo chmod 440 "$SUDOERS_FILE"
 echo "      Written: $SUDOERS_FILE"
 
-# 4. Schedule the first wake INTERVAL_HOURS from now
-NEXT=$(date -v+"${INTERVAL_HOURS}"H "+%m/%d/%Y %H:%M:%S")
+# 4. Schedule the first wake at the next configured time (4:00, 9:00, 16:00, 21:00)
+echo "[4/4] Scheduling first wake at the next configured time..."
+NEXT=$(python3 - <<PY
+from datetime import datetime, timedelta
+now = datetime.now()
+times = [(4,0),(9,0),(16,0),(21,0)]
+candidates = []
+for h,m in times:
+    cand = now.replace(hour=h,minute=m,second=0,microsecond=0)
+    if cand <= now:
+        cand = cand + timedelta(days=1)
+    candidates.append(cand)
+next_dt = min(candidates)
+print(next_dt.strftime("%m/%d/%Y %H:%M:%S"))
+PY
+)
 sudo /usr/bin/pmset schedule wake "$NEXT"
 echo "[4/4] First wake scheduled: $NEXT"
 
