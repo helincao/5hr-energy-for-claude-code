@@ -4,8 +4,8 @@
   REFERENCE ONLY — this file is not installed directly.
   setup.sh generates the actual plist with the correct paths for the current user
   and writes it to ~/Library/LaunchAgents/com.user.5hrenergy.plist.
-  StartInterval below shows the default (5h = 18000s); the installed plist
-  uses INTERVAL_HOURS * 3600 from ../config.
+  StartCalendarInterval below shows the default local-time schedule; the
+  installed plist uses MACOS_CALENDAR_TIMES from ../config.
 -->
 <plist version="1.0">
 <dict>
@@ -16,11 +16,33 @@
         <string>/bin/bash</string>
         <string>$HOME/Library/Application Support/5hr-energy/5hr_energy.sh</string>
     </array>
-    <!-- launchd runs the job as soon as the machine is awake if the interval
-         elapsed while sleeping. Default below is 5h; setup.sh substitutes the
-         value from ../config (INTERVAL_HOURS * 3600). -->
-    <key>StartInterval</key>
-    <integer>18000</integer>
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict>
+            <key>Hour</key>
+            <integer>4</integer>
+            <key>Minute</key>
+            <integer>0</integer>
+        </dict>
+        <dict>
+            <key>Hour</key>
+            <integer>9</integer>
+            <key>Minute</key>
+            <integer>0</integer>
+        </dict>
+        <dict>
+            <key>Hour</key>
+            <integer>16</integer>
+            <key>Minute</key>
+            <integer>0</integer>
+        </dict>
+        <dict>
+            <key>Hour</key>
+            <integer>21</integer>
+            <key>Minute</key>
+            <integer>0</integer>
+        </dict>
+    </array>
     <key>WorkingDirectory</key>
     <string>/tmp</string>
     <key>RunAtLoad</key>

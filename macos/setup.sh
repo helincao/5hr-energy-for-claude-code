@@ -1,6 +1,6 @@
 #!/bin/bash
 # One-time setup: installs the launchd agent and grants passwordless sudo for pmset.
-# Reads the wake interval from ../config (INTERVAL_HOURS).
+# Reads fixed calendar wake times from ../config (MACOS_CALENDAR_TIMES).
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -13,8 +13,7 @@ if [ ! -f "$CONFIG_FILE" ]; then
 fi
 # shellcheck disable=SC1090
 . "$CONFIG_FILE"
-: "${INTERVAL_HOURS:?INTERVAL_HOURS not set in $CONFIG_FILE}"
-INTERVAL_SECONDS=$((INTERVAL_HOURS * 3600))
+: "${MACOS_CALENDAR_TIMES:=04:00 09:00 16:00 21:00}"
 
 PLIST_DST="$HOME/Library/LaunchAgents/com.user.5hrenergy.plist"
 # Install the script to ~/Library so launchd can read it without TCC restrictions.
@@ -24,9 +23,54 @@ INSTALL_DIR="$HOME/Library/Application Support/5hr-energy"
 INSTALLED_SCRIPT="$INSTALL_DIR/5hr_energy.sh"
 INSTALLED_CONFIG="$INSTALL_DIR/config"
 SUDOERS_FILE="/etc/sudoers.d/5hr_energy_pmset"
+SUDOERS_TMP="$(mktemp "${TMPDIR:-/tmp}/5hr_energy_pmset.XXXXXX")"
 WHOAMI="$(whoami)"
 
-echo "=== 5hr Energy for Claude Code — Setup (interval: ${INTERVAL_HOURS}h) ==="
+cleanup() {
+    rm -f "$SUDOERS_TMP"
+}
+
+trap cleanup EXIT
+
+next_calendar_wake() {
+    MACOS_CALENDAR_TIMES="$MACOS_CALENDAR_TIMES" python3 - <<'PY'
+from datetime import datetime, timedelta
+import os
+
+slots = []
+for slot in os.environ["MACOS_CALENDAR_TIMES"].split():
+    hour_text, minute_text = slot.split(":", 1)
+    slots.append((int(hour_text), int(minute_text)))
+
+now = datetime.now()
+candidates = []
+for hour, minute in slots:
+    candidate = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if candidate <= now:
+        candidate += timedelta(days=1)
+    candidates.append(candidate)
+
+print(min(candidates).strftime("%m/%d/%Y %H:%M:%S"))
+PY
+}
+
+build_start_calendar_interval() {
+    local slot hour minute
+    for slot in $MACOS_CALENDAR_TIMES; do
+        hour=$((10#${slot%:*}))
+        minute=$((10#${slot#*:}))
+        cat <<PLIST_SLOT
+        <dict>
+            <key>Hour</key>
+            <integer>$hour</integer>
+            <key>Minute</key>
+            <integer>$minute</integer>
+        </dict>
+PLIST_SLOT
+    done
+}
+
+echo "=== 5hr Energy for Claude Code — Setup (macOS schedule: ${MACOS_CALENDAR_TIMES}) ==="
 
 # 1. Install the script + config to ~/Library (TCC-safe) and make script executable.
 mkdir -p "$INSTALL_DIR"
@@ -37,7 +81,27 @@ xattr -d com.apple.quarantine "$INSTALLED_CONFIG" 2>/dev/null || true
 chmod +x "$INSTALLED_SCRIPT"
 echo "[1/4] Installed script and config to $INSTALL_DIR."
 
-# 2. Generate and load the launchd plist pointing to the installed script location.
+# 2. Grant passwordless sudo for pmset wake scheduling.
+echo "[2/4] Installing passwordless sudo for pmset wake scheduling..."
+sudo -v
+cat > "$SUDOERS_TMP" <<EOF
+$WHOAMI ALL=(root) NOPASSWD: /usr/bin/pmset schedule wake *
+EOF
+sudo /usr/sbin/visudo -cf "$SUDOERS_TMP" > /dev/null
+sudo install -m 440 "$SUDOERS_TMP" "$SUDOERS_FILE"
+echo "      Written: $SUDOERS_FILE"
+
+# 3. Schedule the first wake at the next configured calendar time.
+echo "[3/4] Scheduling first wake at the next configured time..."
+NEXT="$(next_calendar_wake)"
+if /usr/bin/pmset -g sched | grep -F "wake at $NEXT by 'pmset'" > /dev/null; then
+    echo "[3/4] Wake already scheduled: $NEXT"
+else
+    sudo /usr/bin/pmset schedule wake "$NEXT"
+    echo "[3/4] First wake scheduled: $NEXT"
+fi
+
+# 4. Generate and load the launchd plist pointing to the installed script location.
 # Use StartCalendarInterval so the job runs at fixed times each day.
 cat > "$PLIST_DST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -53,30 +117,7 @@ cat > "$PLIST_DST" <<PLIST
     </array>
     <key>StartCalendarInterval</key>
     <array>
-        <dict>
-            <key>Hour</key>
-            <integer>4</integer>
-            <key>Minute</key>
-            <integer>0</integer>
-        </dict>
-        <dict>
-            <key>Hour</key>
-            <integer>9</integer>
-            <key>Minute</key>
-            <integer>0</integer>
-        </dict>
-        <dict>
-            <key>Hour</key>
-            <integer>16</integer>
-            <key>Minute</key>
-            <integer>0</integer>
-        </dict>
-        <dict>
-            <key>Hour</key>
-            <integer>21</integer>
-            <key>Minute</key>
-            <integer>0</integer>
-        </dict>
+$(build_start_calendar_interval)
     </array>
     <key>WorkingDirectory</key>
     <string>/tmp</string>
@@ -92,37 +133,11 @@ PLIST
 # Unload first (ignore error if not loaded)
 launchctl unload "$PLIST_DST" 2>/dev/null || true
 launchctl load -w "$PLIST_DST"
-echo "[2/4] LaunchAgent installed and loaded (StartCalendarInterval=4:00,9:00,16:00,21:00)."
-
-# 3. Grant passwordless sudo for pmset (required for sleep-wake scheduling)
-echo "[3/4] Adding sudoers entry so pmset can run without a password..."
-echo "$WHOAMI ALL=(ALL) NOPASSWD: /usr/bin/pmset schedule wake *" \
-    | sudo tee "$SUDOERS_FILE" > /dev/null
-sudo chmod 440 "$SUDOERS_FILE"
-echo "      Written: $SUDOERS_FILE"
-
-# 4. Schedule the first wake at the next configured time (4:00, 9:00, 16:00, 21:00)
-echo "[4/4] Scheduling first wake at the next configured time..."
-NEXT=$(python3 - <<PY
-from datetime import datetime, timedelta
-now = datetime.now()
-times = [(4,0),(9,0),(16,0),(21,0)]
-candidates = []
-for h,m in times:
-    cand = now.replace(hour=h,minute=m,second=0,microsecond=0)
-    if cand <= now:
-        cand = cand + timedelta(days=1)
-    candidates.append(cand)
-next_dt = min(candidates)
-print(next_dt.strftime("%m/%d/%Y %H:%M:%S"))
-PY
-)
-sudo /usr/bin/pmset schedule wake "$NEXT"
-echo "[4/4] First wake scheduled: $NEXT"
+echo "[4/4] LaunchAgent installed and loaded (StartCalendarInterval=${MACOS_CALENDAR_TIMES})."
 
 echo ""
-echo "Done. The agent will run 'claude -p \"say hi\"' every ${INTERVAL_HOURS} hours."
+echo "Done. On macOS, the agent runs at fixed local times: ${MACOS_CALENDAR_TIMES}."
 echo "Logs: ~/Library/Logs/5hr_energy.log"
 echo ""
-echo "To change the interval, edit $CONFIG_FILE and re-run ./setup.sh"
+echo "To change the macOS schedule, edit MACOS_CALENDAR_TIMES in $CONFIG_FILE and re-run ./setup.sh"
 echo "To uninstall, run: ./teardown.sh"
